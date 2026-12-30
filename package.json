@@ -1,0 +1,65 @@
+{
+  "name": "diff-radar",
+  "version": "0.1.0",
+  "description": "Zero-dependency, offline risk-ranked Git diff & AI-PR reviewer. Catch deleted tests, security regressions, breaking API/DB changes, and AI truncation slop in milliseconds — terminal, interactive HTML, PR Markdown, and MCP server.",
+  "keywords": [
+    "git",
+    "git-diff",
+    "code-review",
+    "pull-request",
+    "ai-code-review",
+    "claude-code",
+    "codex",
+    "cursor",
+    "antigravity",
+    "static-analysis",
+    "security",
+    "mcp",
+    "cli",
+    "devtools"
+  ],
+  "homepage": "https://github.com/amu815/diff-radar#readme",
+  "bugs": {
+    "url": "https://github.com/amu815/diff-radar/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/amu815/diff-radar.git"
+  },
+  "license": "MIT",
+  "author": "amu815",
+  "type": "module",
+  "bin": {
+    "diff-radar": "./dist/cli.js"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "!dist/test",
+    "!dist/test/**",
+    "skills",
+    "README.md",
+    "README.ja.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=18.18.0"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json && node -e \"import('fs').then(fs => fs.chmodSync('dist/cli.js', 0o755))\"",
+    "typecheck": "tsc --noEmit",
+    "test": "npm run build && node --test dist/test/*.test.js",
+    "clean": "node -e \"import('fs').then(fs => fs.rmSync('dist', { recursive: true, force: true }))\""
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "^5.7.2"
+  }
+}
