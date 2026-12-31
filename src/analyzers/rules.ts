@@ -14,6 +14,7 @@ export const RULE_DEFINITIONS: readonly RuleDefinition[] = [
   { ruleId: 'SEC-SQL-INJECTION', category: 'security', defaultSeverity: 'critical', title: 'Interpolated or concatenated SQL query' },
   { ruleId: 'SEC-XSS-UNSAFE-HTML', category: 'security', defaultSeverity: 'high', title: 'Unescaped raw HTML sink added' },
   { ruleId: 'SEC-AUTH-CORS-WEAKENED', category: 'security', defaultSeverity: 'critical', title: 'Authentication, TLS, or CORS security boundary weakened' },
+  { ruleId: 'SEC-INFRA-PERMISSION-WEAKENED', category: 'security', defaultSeverity: 'high', title: 'Broad infrastructure or CI privileges added' },
   { ruleId: 'SCHEMA-DESTRUCTIVE-SQL', category: 'schema', defaultSeverity: 'critical', title: 'Destructive SQL schema or table operation' },
   { ruleId: 'SCHEMA-INFRA-CONFIG', category: 'schema', defaultSeverity: 'high', title: 'Sensitive infrastructure, environment, or AI-agent config changed' },
   { ruleId: 'API-BREAKING-REMOVAL', category: 'api', defaultSeverity: 'high', title: 'Public export or HTTP route removed without replacement' },
@@ -427,6 +428,171 @@ function checkInfraConfigFile(file: DiffFile, findings: DiffFinding[]): void {
   }
 }
 
+// Look only at literals visible on the added side of the diff. These are
+// review signals, not a full IAM policy, Kubernetes, or Actions parser.
+function checkInfraPermissionChanges(file: DiffFile, findings: DiffFinding[]): void {
+  if (file.status === 'deleted' || isTestFile(file.path)) return;
+  const path = file.path.replace(/\\/g, '/');
+  const yaml = /\.ya?ml$/i.test(path);
+  const terraform = /\.tf(?:\.json)?$/i.test(path);
+  const workflow = /^\.github\/workflows\/[^/]+\.ya?ml$/i.test(path);
+  const iamPath = /(?:^|[-_./])(?:iam|polic(?:y|ies)|cloudformation)(?:[-_./]|$)/i.test(path);
+  const k8sPath = /(?:^|\/)(?:k8s|kubernetes|helm|charts|manifests)\//i.test(path);
+
+  const visible = file.hunks.flatMap(hunk => hunk.lines).filter(line => line.type !== 'del').map(line => line.content);
+  const hasKind = visible.some(line => /^\s*kind\s*:/.test(line));
+  const workloadKind = visible.some(line => /^\s*kind\s*:\s*(?:Pod|Deployment|StatefulSet|DaemonSet|ReplicaSet|Job|CronJob|ReplicationController)\s*(?:#.*)?$/.test(line));
+  const manifest = visible.some(line => /^\s*apiVersion\s*:/.test(line)) && workloadKind;
+  const securityContext = visible.some(line => /^\s*securityContext\s*:/.test(line));
+  const kubernetes = yaml && !workflow && (manifest || (!hasKind && (k8sPath || securityContext)) || (k8sPath && workloadKind));
+  const iam = terraform || ((yaml || /\.json$/i.test(path)) && (iamPath || visible.some(line => /^\s*["']?Effect["']?\s*:/.test(line))));
+  const iamHclContext = iamPath || visible.some(line => /\baws_iam_(?:policy|role_policy|policy_document)\b/.test(line));
+  if (!workflow && !kubernetes && !iam) return;
+
+  function emit(line: { content: string; newLine?: number }, title: string, message: string, remediation: string, severity: RiskTier = 'high') {
+    findings.push({
+      ruleId: 'SEC-INFRA-PERMISSION-WEAKENED',
+      category: 'security',
+      severity,
+      file: file.path,
+      line: line.newLine,
+      side: 'add',
+      title,
+      message,
+      evidence: formatEvidence(line.content),
+      remediation,
+      weight: severity === 'critical' ? 38 : 28,
+    });
+  }
+
+  const actionKey = /^\s*(?:["']?Action["']?\s*[:=]|actions\s*=)\s*(.*)$/;
+  const exactWildcard = /^\s*["']\*["']\s*(?=$|[,}\]#]|\/\/)/;
+  const wildcardItem = /(?:^|,)\s*["']\*["']\s*(?=$|[,\]#]|\/\/)/;
+  const permission = /^\s*["']?permissions["']?\s*:\s*(?:write-all|"write-all"|'write-all')\s*(?:#.*)?$/;
+  const targetName = /^(?:pull_request_target|"pull_request_target"|'pull_request_target')$/;
+  const targetMapping = /^\s*["']?pull_request_target["']?\s*:/;
+  const targetListItem = /^\s*-\s*(?:pull_request_target|"pull_request_target"|'pull_request_target')\s*(?:#.*)?$/;
+
+  for (const hunk of file.hunks) {
+    // Never call a clearly explicit deny policy permissive. If a diff hunk
+    // shows mixed effects, report the wildcard as a review signal instead.
+    const effects = hunk.lines.filter(line => line.type !== 'del').map(line =>
+      /^\s*["']?effect["']?\s*[:=]\s*["']?(Allow|Deny)["']?\s*(?:[,#]|$)/i.exec(line.content)?.[1]?.toLowerCase()
+    ).filter(Boolean);
+    const denyOnly = effects.length > 0 && effects.every(effect => effect === 'deny');
+    let inActionList = false;
+    let yamlActionIndent: number | undefined;
+    let scalarIndent: number | undefined;
+    let blockComment = false;
+    const yamlParents: Array<{ indent: number; key: string }> = [];
+    for (const line of hunk.lines) {
+      if (line.type === 'del') continue;
+      const raw = line.content;
+      const trimmed = raw.trim();
+      if (blockComment) {
+        if (trimmed.includes('*/')) blockComment = false;
+        continue;
+      }
+      if (trimmed.startsWith('/*')) {
+        blockComment = !trimmed.includes('*/');
+        continue;
+      }
+      if (!trimmed || /^#|^\/\/|^\*/.test(trimmed)) continue;
+      const indent = raw.length - raw.trimStart().length;
+
+      // YAML scripts, ConfigMap data, descriptions may contain literal YAML.
+      if (yaml) {
+        if (scalarIndent !== undefined) {
+          if (indent > scalarIndent) continue;
+          scalarIndent = undefined;
+        }
+        if (/^[^:#]+:\s*[|>][+-]?[1-9]?\s*(?:#.*)?$/.test(trimmed)) {
+          scalarIndent = indent;
+          continue;
+        }
+      }
+
+      // Preserve visible YAML ancestry to distinguish event keys from job
+      // names, and workload settings from labels or data. Context may be
+      // missing at a diff boundary, so a literal remains a review signal.
+      if (yaml) {
+        const listItem = /^-\s/.test(trimmed);
+        while (yamlParents.length > 0 &&
+          (yamlParents.at(-1)!.indent > indent ||
+            (yamlParents.at(-1)!.indent === indent && !listItem))) {
+          yamlParents.pop();
+        }
+      }
+      const parentKeys = yamlParents.map(item => item.key);
+      const mapping = yaml ? /^["']?([A-Za-z_][A-Za-z0-9_-]*)["']?\s*:\s*(?:#.*)?$/.exec(trimmed) : null;
+
+      if (iam && !denyOnly) {
+        const action = actionKey.exec(raw);
+        let wildcard = false;
+        if (yamlActionIndent !== undefined && (indent < yamlActionIndent || (indent === yamlActionIndent && !trimmed.startsWith('-')))) yamlActionIndent = undefined;
+        if (action && (!/^\s*actions\s*=/.test(raw) || (terraform && iamHclContext))) {
+          const value = action[1]!.trim();
+          if (value.startsWith('[')) {
+            // An added wildcard in a multiline array is found below even
+            // when the opening key was unchanged diff context.
+            inActionList = !value.includes(']');
+            wildcard = wildcardItem.test(value.slice(1).split(']')[0]!);
+          } else {
+            inActionList = false;
+            wildcard = exactWildcard.test(value);
+            if (yaml && value === '') yamlActionIndent = indent;
+          }
+        } else if (yamlActionIndent !== undefined && /^-\s+/.test(trimmed)) {
+          wildcard = exactWildcard.test(trimmed.replace(/^-\s+/, ''));
+        } else if (inActionList) {
+          wildcard = wildcardItem.test(trimmed.split(']')[0]!);
+          if (trimmed.includes(']')) inActionList = false;
+        }
+        if (wildcard && line.type === 'add') {
+          emit(line, 'IAM wildcard action added',
+            'A literal wildcard action can grant every operation allowed by this statement; review its effect and scope.',
+            'Replace the wildcard with specific actions and restrict resources and conditions to least privilege.');
+        }
+      }
+
+      if (mapping?.[1]) yamlParents.push({ indent, key: mapping[1] });
+      if (line.type !== 'add') continue;
+      if (kubernetes && !parentKeys.some(key => ['metadata', 'labels', 'annotations', 'data', 'stringData'].includes(key))) {
+        const directPrivileged = /^\s*["']?privileged["']?\s*:\s*true\s*(?:#.*)?$/.test(raw);
+        const directRoot = /^\s*["']?runAsUser["']?\s*:\s*0\s*(?:#.*)?$/.test(raw);
+        const flow = /^\s*securityContext\s*:\s*\{([^}]*)\}/.exec(raw)?.[1] ?? '';
+        if (directPrivileged || /(?:^|,)\s*privileged\s*:\s*true\s*(?=,|$)/.test(flow)) {
+          emit(line, 'Privileged Kubernetes container enabled',
+            'Privileged containers can access host capabilities and devices beyond the normal container boundary.',
+            'Remove privileged mode; grant only necessary capabilities and use a restrictive securityContext.', 'critical');
+        }
+        if (directRoot || /(?:^|,)\s*runAsUser\s*:\s*0\s*(?=,|$)/.test(flow)) {
+          emit(line, 'Kubernetes workload set to run as root',
+            'runAsUser: 0 explicitly selects the root UID, widening the impact of a container compromise.',
+            'Use a non-root UID and set runAsNonRoot: true where compatible.');
+        }
+      }
+
+      if (workflow) {
+        if (permission.test(raw) && !parentKeys.some(key => ['env', 'with', 'outputs', 'secrets', 'matrix'].includes(key))) {
+          emit(line, 'GitHub Actions write-all permissions added',
+            'This setting grants write permissions across the available GITHUB_TOKEN scopes.',
+            'Set explicit permissions with only the read/write scopes required by this workflow or job.');
+        }
+        const event = /^\s*["']?on["']?\s*:\s*(.*?)\s*(?:#.*)?$/.exec(raw)?.[1];
+        const trigger = event !== undefined && (targetName.test(event) ||
+          (event.startsWith('[') && event.endsWith(']') && event.slice(1, -1).split(',').some(item => targetName.test(item.trim()))));
+        const eventContext = parentKeys.length === 0 || parentKeys.includes('on');
+        if ((trigger && parentKeys.length === 0) || (eventContext && (targetMapping.test(raw) || targetListItem.test(raw)))) {
+          emit(line, 'GitHub Actions pull_request_target trigger added',
+            'This event runs in the base repository context and may access privileged credentials or tokens.',
+            'Review token scopes and avoid checking out or executing untrusted pull request code; prefer pull_request when possible.');
+        }
+      }
+    }
+  }
+}
+
 function checkDependencySupplyChain(file: DiffFile, findings: DiffFinding[]): void {
   const norm = file.path.replace(/\\/g, '/');
   const base = basename(norm);
@@ -689,6 +855,7 @@ export function analyzeDiffFiles(files: DiffFile[]): DiffFinding[] {
 
     // 7. SCHEMA-INFRA-CONFIG
     checkInfraConfigFile(file, findings);
+    checkInfraPermissionChanges(file, findings);
 
     // 9. DEP-SUPPLY-CHAIN
     checkDependencySupplyChain(file, findings);

@@ -1,7 +1,7 @@
 # AGENTS.md — diff-radar
 
 ## Project Overview
-`diff-radar` is a zero-dependency, offline TypeScript CLI and stdio MCP server that ranks Git diffs and AI-generated pull requests by risk across 20 deterministic rules.
+`diff-radar` is a zero-dependency, offline TypeScript CLI and stdio MCP server that ranks Git diffs and AI-generated pull requests by risk across 21 deterministic rules.
 
 ## Constraints
 - Keep zero runtime dependencies (`node:*` built-ins only; never add entries to `dependencies` in `package.json`).

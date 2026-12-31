@@ -12,7 +12,7 @@
 <p align="center">
   <a href="README.md">English README</a> ·
   <a href="#クイックスタート">クイックスタート</a> ·
-  <a href="#20種のリスクaiスロップ検出ルール">20検出ルール</a> ·
+  <a href="#21種のリスクaiスロップ検出ルール">21検出ルール</a> ·
   <a href="#インタラクティブhtmlとprコメント出力">HTML / Markdown</a> ·
   <a href="#mcpサーバー--クロスエージェントスキル">MCP &amp; Skill</a> ·
   <a href="CONTRIBUTING.md">Contributing</a>
@@ -27,7 +27,7 @@ Claude Code・Codex・Cursor などのエージェントが数分で18ファイ�
 `diff-radar` は **外部API通信ゼロ・ランタイム依存ゼロ** で手元の Unified Diff を数ミリ秒解析し、以下を即座に提示します：
 1. **マージ判定とリスクスコア（0〜100）**：`BLOCK` / `REVIEW CAREFULLY` / `LOOKS GOOD`
 2. **推奨レビュー順（`#1 → #N`）**：影響範囲と危険度が高いファイルを先頭へ並べ、lockfile やドキュメントは末尾へ自動分離
-3. **20種の決定論的リスク & AIスロップ検出**：正確な `file:line`・秘密情報マスク済みの差分証拠・修正方針
+3. **21種の決定論的リスク & AIスロップ検出**：正確な `file:line`・秘密情報マスク済みの差分証拠・修正方針
 
 ---
 
@@ -64,7 +64,7 @@ npx diff-radar --demo
 
 ---
 
-## 20種のリスク・AIスロップ検出ルール（6カテゴリ）
+## 21種のリスク・AIスロップ検出ルール（6カテゴリ）
 
 | カテゴリ | ルールID | 重大度 | 検出対象 |
 | :--- | :--- | :---: | :--- |
@@ -73,6 +73,7 @@ npx diff-radar --demo
 | **Security** | `SEC-SQL-INJECTION` | CRITICAL | テンプレート文字列・f-string・文字列結合による SQL インジェクション |
 | **Security** | `SEC-XSS-UNSAFE-HTML` | HIGH | `dangerouslySetInnerHTML`・`.innerHTML =`・`v-html`・`document.write(` |
 | **Security** | `SEC-AUTH-CORS-WEAKENED` | CRITICAL/HIGH | `rejectUnauthorized: false`・`verify=False`・CORS `*`・認証チェックの削除 |
+| **Security** | `SEC-INFRA-PERMISSION-WEAKENED` | CRITICAL/HIGH | IAM のワイルドカード、Kubernetes の特権・root 実行、GitHub Actions の `write-all`・`pull_request_target` の追加 |
 | **Data & Schema** | `SCHEMA-DESTRUCTIVE-SQL` | CRITICAL | `DROP TABLE`・`DROP COLUMN`・`TRUNCATE`・`WHERE` なしの `DELETE FROM` |
 | **Data & Schema** | `SCHEMA-INFRA-CONFIG` | HIGH/MEDIUM | `Dockerfile`・Terraform/k8s・`.env*`・`.mcp.json`・`AGENTS.md`・`CLAUDE.md` の変更 |
 | **API & Deps** | `API-BREAKING-REMOVAL` | HIGH | 公開 `export` / `pub fn` / `def` や HTTP ルートの削除（再エクスポートなし） |
