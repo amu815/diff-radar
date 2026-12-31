@@ -12,7 +12,7 @@
 <p align="center">
   <a href="README.ja.md">日本語 README</a> ·
   <a href="#quick-start">Quick Start</a> ·
-  <a href="#20-deterministic-risk--ai-slop-rules">20 Risk Rules</a> ·
+  <a href="#21-deterministic-risk--ai-slop-rules">21 Risk Rules</a> ·
   <a href="#interactive-html--pr-markdown">HTML &amp; Markdown</a> ·
   <a href="#mcp-server--cross-agent-skill">MCP &amp; Skill</a> ·
   <a href="CONTRIBUTING.md">Contributing</a>
@@ -34,7 +34,7 @@ When Claude Code, Codex, Cursor, or a teammate modifies 18 files in 3 minutes, `
 `diff-radar` parses the unified diff **locally in milliseconds** — with **zero LLM API calls, zero network access, and zero runtime dependencies** — and tells you:
 1. **Verdict & Risk Score (`0–100`)**: `BLOCK`, `REVIEW CAREFULLY`, or `LOOKS GOOD`
 2. **Recommended Reading Order (`#1 → #N`)**: Highest blast-radius files first; lockfiles & docs automatically sunk to the bottom
-3. **20 High-Signal Risk & AI-Slop Findings**: Exact `file:line`, `+`/`-` diff evidence (with secrets redacted), and concrete remediation
+3. **21 High-Signal Risk & AI-Slop Findings**: Exact `file:line`, `+`/`-` diff evidence (with secrets redacted), and concrete remediation
 
 ---
 
@@ -106,7 +106,7 @@ npx diff-radar --demo
 
 ---
 
-## 20 Deterministic Risk & AI-Slop Rules
+## 21 Deterministic Risk & AI-Slop Rules
 
 Every rule runs deterministically on the unified diff with zero network calls and strict low-false-positive testing:
 
@@ -117,6 +117,7 @@ Every rule runs deterministically on the unified diff with zero network calls an
 | **Security** | `SEC-SQL-INJECTION` | CRITICAL | Interpolated/concatenated SQL (`SELECT ... ${...}`, Python `f"SELECT ... {`, `"SELECT " +`) |
 | **Security** | `SEC-XSS-UNSAFE-HTML` | HIGH | Added `dangerouslySetInnerHTML`, `.innerHTML =`, `v-html`, `document.write(` |
 | **Security** | `SEC-AUTH-CORS-WEAKENED` | CRITICAL/HIGH | `rejectUnauthorized: false`, `verify=False`, wildcard CORS `*`, `0.0.0.0` bind, or deleted auth checks |
+| **Security** | `SEC-INFRA-PERMISSION-WEAKENED` | CRITICAL/HIGH | Added IAM wildcard actions, privileged/root Kubernetes workloads, or GitHub Actions `write-all` / `pull_request_target` (literal, diff-local review signals) |
 | **Data & Schema** | `SCHEMA-DESTRUCTIVE-SQL` | CRITICAL | `DROP TABLE`, `DROP COLUMN`, `TRUNCATE`, `ALTER TABLE ... DROP`, or unfiltered `DELETE FROM` |
 | **Data & Schema** | `SCHEMA-INFRA-CONFIG` | HIGH/MEDIUM | Edits to `Dockerfile`, Terraform/k8s, `.env*`, `.mcp.json`, `.claude/settings.json`, `AGENTS.md`, `CLAUDE.md` |
 | **API & Deps** | `API-BREAKING-REMOVAL` | HIGH | Removed public exports (`export`, `pub fn`, `def`) or HTTP routes without re-export |
@@ -132,6 +133,12 @@ Every rule runs deterministically on the unified diff with zero network calls an
 | **AI-Slop** | `SLOP-DEBUG-LEFTOVER` | LOW/MEDIUM | Newly added `console.log(`, `debugger;`, `breakpoint()`, `pdb.set_trace()` |
 | **AI-Slop** | `SLOP-TYPE-ESCAPE` | LOW | Newly added `: any`, `as any`, `as unknown as` in TypeScript |
 | **AI-Slop** | `SLOP-TODO-ADDED` | LOW | Newly added `TODO`, `FIXME`, `HACK`, `NotImplementedError` |
+
+
+Infrastructure permission findings are review signals based on the added side
+of the visible unified diff. They do not resolve effective IAM policy,
+Kubernetes admission policy, workflow token permissions, or templated values.
+An explicitly visible deny-only IAM hunk is not treated as an allow grant.
 
 ---
 

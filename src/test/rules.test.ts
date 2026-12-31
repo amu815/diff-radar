@@ -37,9 +37,9 @@ function makeSingleFilePatch(
   ].join('\n');
 }
 
-describe('All 20 Risk & AI-Slop Detectors (positive & benign cases)', () => {
-  it('registers exactly 20 deterministic rules across 6 categories', () => {
-    assert.equal(RULE_DEFINITIONS.length, 20);
+describe('All 21 Risk & AI-Slop Detectors (positive & benign cases)', () => {
+  it('registers exactly 21 deterministic rules across 6 categories', () => {
+    assert.equal(RULE_DEFINITIONS.length, 21);
     const categories = new Set(RULE_DEFINITIONS.map((r) => r.category));
     assert.deepEqual(
       categories,
